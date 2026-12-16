@@ -35,12 +35,12 @@ SistemaLeñaSabor/
    ```
    *(En Linux/Mac o si tienes `make` instalado: `make up`)*
 
-3. Verifica que los servicios respondan:
-   - **Backend Health**: http://localhost:8000/health
-   - **Backend Ready**: http://localhost:8000/ready
-   - **API Docs (Swagger)**: http://localhost:8000/docs
-   - **Frontend**: http://localhost:5173
-   - **MinIO Console**: http://localhost:9001
+3. Verifica que los servicios respondan (puertos no estándar configurables vía `.env`):
+   - **Backend Health**: http://localhost:18000/health
+   - **Backend Ready**: http://localhost:18000/ready
+   - **API Docs (Swagger)**: http://localhost:18000/docs
+   - **Frontend**: http://localhost:15173
+   - **MinIO Console**: http://localhost:19001 (solo `127.0.0.1`)
 
 ## Comandos Útiles
 

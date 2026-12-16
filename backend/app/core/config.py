@@ -22,7 +22,7 @@ class Settings(BaseSettings):
     )
     redis_url: str = "redis://redis:6379/0"
 
-    backend_cors_origins: str = "http://localhost:5173"
+    backend_cors_origins: str = "http://localhost:15173"
 
     @property
     def cors_origins_list(self) -> list[str]:
