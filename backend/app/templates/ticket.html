@@ -4,14 +4,15 @@
     <meta charset="utf-8" />
     <style>
       @page {
-        size: 80mm auto;
-        margin: 4mm;
+        size: 80mm {{ page_height_mm | default(160) }}mm;
+        margin: 3mm;
       }
       body {
         font-family: "DejaVu Sans", Arial, sans-serif;
-        font-size: 10px;
-        color: #111;
+        font-size: 9.5px;
+        color: #000;
         margin: 0;
+        width: 74mm;
       }
       .center {
         text-align: center;

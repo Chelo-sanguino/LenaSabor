@@ -27,7 +27,9 @@ def ticket_object_key(branch_id: int, order_id: int) -> str:
 def render_ticket_pdf(snapshot: dict[str, Any]) -> bytes:
     """Genera los bytes de un ticket PDF de 80mm desde un snapshot inmutable."""
     template = _jinja_env.get_template("ticket.html")
-    html_str = template.render(snapshot=snapshot)
+    item_count = len(snapshot.get("items", []))
+    page_height_mm = max(110, 85 + item_count * 7)
+    html_str = template.render(snapshot=snapshot, page_height_mm=page_height_mm)
     pdf_bytes = HTML(string=html_str).write_pdf()
     return bytes(pdf_bytes)
 

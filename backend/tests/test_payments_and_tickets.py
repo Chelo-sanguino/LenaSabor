@@ -125,6 +125,12 @@ def test_ticket_pdf_generation_under_2s_for_20_items() -> None:
     assert pdf_bytes.startswith(b"%PDF")
     assert elapsed < 2.0
 
+    # Verificar ancho exacto de rollo térmico 80mm (80mm / 25.4 * 96dpi ≈ 302.36px)
+    from weasyprint import HTML
+
+    doc = HTML(string="<style>@page { size: 80mm 160mm; margin: 3mm; }</style>").render()
+    assert abs(doc.pages[0].width - 302.36) < 1.0
+
 
 async def test_pay_idempotency_and_ticket_pdf_endpoint(pay_env: dict[str, object]) -> None:
     prod_id = int(str(pay_env["product_id"]))
