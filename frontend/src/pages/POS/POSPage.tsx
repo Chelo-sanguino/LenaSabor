@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { fetchProducts, type Product } from "../../api/catalog";
 import {
@@ -18,6 +18,11 @@ interface POSPageProps {
   token: string;
   selectedOrderId: number | null;
   onSelectOrderId: (orderId: number | null) => void;
+}
+
+interface DraftCartItem {
+  product: Product;
+  quantity: number;
 }
 
 const currencyFormatter = new Intl.NumberFormat("es-BO", {
@@ -44,8 +49,11 @@ export function POSPage({ token, selectedOrderId, onSelectOrderId }: POSPageProp
   const queryClient = useQueryClient();
   const [search, setSearch] = useState("");
   const [onlyBeverages, setOnlyBeverages] = useState(false);
-  const [newChannel, setNewChannel] = useState<OrderChannel>("dine_in");
-  const [newTableLabel, setNewTableLabel] = useState("");
+
+  // Carrito local (borrador): no consume número de comanda hasta confirmar
+  const [draftItems, setDraftItems] = useState<DraftCartItem[]>([]);
+  const [draftChannel, setDraftChannel] = useState<OrderChannel>("dine_in");
+  const [draftTableLabel, setDraftTableLabel] = useState("");
   const [posError, setPosError] = useState<string | null>(null);
 
   const productsQuery = useQuery({
@@ -60,7 +68,7 @@ export function POSPage({ token, selectedOrderId, onSelectOrderId }: POSPageProp
 
   const orders = ordersQuery.data ?? [];
   const activeOrder: Order | null =
-    orders.find((o) => o.id === selectedOrderId) ?? orders[0] ?? null;
+    selectedOrderId !== null ? (orders.find((o) => o.id === selectedOrderId) ?? null) : null;
 
   const syncOrder = (updated: Order) => {
     setPosError(null);
@@ -68,32 +76,77 @@ export function POSPage({ token, selectedOrderId, onSelectOrderId }: POSPageProp
     queryClient.invalidateQueries({ queryKey: ["orders"] });
   };
 
-  const createOrderMutation = useMutation({
-    mutationFn: () =>
-      createOrder(token, {
-        channel: newChannel,
-        table_label: newTableLabel.trim() || undefined,
-      }),
-    onSuccess: (created) => {
-      setNewTableLabel("");
-      syncOrder(created);
-    },
+  // Agregar producto: al carrito local si es pedido nuevo, o a la comanda si se está editando una
+  const addExistingItemMutation = useMutation({
+    mutationFn: (vars: { orderId: number; productId: number }) =>
+      addOrderItem(token, vars.orderId, { product_id: vars.productId, quantity: 1 }),
+    onSuccess: syncOrder,
     onError: (err: Error) => setPosError(err.message),
   });
 
-  const addItemMutation = useMutation({
-    mutationFn: async (product: Product) => {
-      let targetOrderId = activeOrder?.id;
-      if (
-        !activeOrder ||
-        (activeOrder.status !== "open" && activeOrder.status !== "sent_to_kitchen")
-      ) {
-        const created = await createOrder(token, { channel: newChannel });
-        targetOrderId = created.id;
+  const handleProductClick = (product: Product) => {
+    setPosError(null);
+    if (activeOrder) {
+      if (activeOrder.status !== "open" && activeOrder.status !== "sent_to_kitchen") {
+        setPosError("Esta comanda ya está cerrada. Haz clic en 'Nuevo carrito' para otra venta.");
+        return;
       }
-      return addOrderItem(token, targetOrderId!, { product_id: product.id, quantity: 1 });
+      addExistingItemMutation.mutate({ orderId: activeOrder.id, productId: product.id });
+      return;
+    }
+
+    setDraftItems((prev) => {
+      const existing = prev.find((item) => item.product.id === product.id);
+      if (existing) {
+        return prev.map((item) =>
+          item.product.id === product.id ? { ...item, quantity: item.quantity + 1 } : item,
+        );
+      }
+      return [...prev, { product, quantity: 1 }];
+    });
+  };
+
+  const updateDraftQty = (productId: number, delta: number) => {
+    setDraftItems((prev) =>
+      prev
+        .map((item) =>
+          item.product.id === productId ? { ...item, quantity: item.quantity + delta } : item,
+        )
+        .filter((item) => item.quantity > 0),
+    );
+  };
+
+  const removeDraftItem = (productId: number) => {
+    setDraftItems((prev) => prev.filter((item) => item.product.id !== productId));
+  };
+
+  const confirmDraftMutation = useMutation({
+    mutationFn: async (targetStatus: "sent_to_kitchen" | "paid") => {
+      if (draftItems.length === 0) {
+        throw new Error("Agrega al menos un producto al carrito");
+      }
+      const created = await createOrder(token, {
+        channel: draftChannel,
+        table_label: draftTableLabel.trim() || undefined,
+      });
+      for (const item of draftItems) {
+        await addOrderItem(token, created.id, {
+          product_id: item.product.id,
+          quantity: item.quantity,
+        });
+      }
+      return transitionOrderStatus(token, created.id, targetStatus);
     },
-    onSuccess: syncOrder,
+    onSuccess: (created) => {
+      setDraftItems([]);
+      setDraftTableLabel("");
+      setPosError(null);
+      onSelectOrderId(null);
+      queryClient.invalidateQueries({ queryKey: ["orders"] });
+      setPosError(
+        `Comanda #${created.id} registrada como ${STATUS_LABELS[created.status]}.`,
+      );
+    },
     onError: (err: Error) => setPosError(err.message),
   });
 
@@ -125,17 +178,16 @@ export function POSPage({ token, selectedOrderId, onSelectOrderId }: POSPageProp
     onError: (err: Error) => setPosError(err.message),
   });
 
-  const handleNewOrder = (e: FormEvent) => {
-    e.preventDefault();
-    createOrderMutation.mutate();
-  };
-
   const handleCancelItem = (orderId: number, itemId: number, name: string) => {
     const reason = window.prompt(`Motivo obligatorio para cancelar "${name}":`);
     if (!reason || !reason.trim()) return;
     cancelItemMutation.mutate({ orderId, itemId, reason: reason.trim() });
   };
 
+  const draftTotal = draftItems.reduce(
+    (acc, item) => acc + Number(item.product.price) * item.quantity,
+    0,
+  );
   const products = productsQuery.data ?? [];
 
   return (
@@ -167,7 +219,7 @@ export function POSPage({ token, selectedOrderId, onSelectOrderId }: POSPageProp
               type="button"
               className="pos-product-tile"
               title={`Agregar ${product.name} al carrito`}
-              onClick={() => addItemMutation.mutate(product)}
+              onClick={() => handleProductClick(product)}
             >
               <strong>{product.name}</strong>
               <span className="muted-text">{product.is_beverage ? "Bebida" : "Plato"}</span>
@@ -178,155 +230,227 @@ export function POSPage({ token, selectedOrderId, onSelectOrderId }: POSPageProp
       </section>
 
       <section className="status-card pos-cart">
-        <h2>Carrito / Comanda</h2>
+        <div className="cart-meta">
+          <h2>{activeOrder ? `Comanda #${activeOrder.id}` : "Carrito (Nuevo Pedido)"}</h2>
+          {activeOrder && (
+            <button
+              type="button"
+              className="btn-secondary btn-sm"
+              title="Volver a un carrito limpio para un nuevo cliente"
+              onClick={() => {
+                onSelectOrderId(null);
+                setPosError(null);
+              }}
+            >
+              Nuevo carrito
+            </button>
+          )}
+        </div>
 
-        <form onSubmit={handleNewOrder} className="inline-form">
-          <select
-            aria-label="Canal de venta"
-            value={newChannel}
-            onChange={(e) => setNewChannel(e.target.value as OrderChannel)}
-          >
-            <option value="dine_in">Mesa</option>
-            <option value="takeout">Para llevar</option>
-            <option value="delivery">Delivery</option>
-          </select>
-          <input
-            type="text"
-            placeholder="Mesa o referencia..."
-            value={newTableLabel}
-            onChange={(e) => setNewTableLabel(e.target.value)}
-          />
-          <button
-            type="submit"
-            className="btn-primary btn-sm"
-            title="Crear nueva comanda vacía"
-          >
-            Nueva comanda
-          </button>
-        </form>
-
-        {orders.length > 0 && (
-          <div className="order-selector">
-            <label className="form-field">
-              <span>Comanda activa</span>
-              <select
-                value={activeOrder?.id ?? ""}
-                onChange={(e) => onSelectOrderId(Number(e.target.value))}
-              >
-                {orders.map((order) => (
-                  <option key={order.id} value={order.id}>
-                    #{order.id} · {CHANNEL_LABELS[order.channel]}
-                    {order.table_label ? ` (${order.table_label})` : ""} ·{" "}
-                    {STATUS_LABELS[order.status]}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
+        {posError && (
+          <p className={posError.startsWith("Comanda #") ? "status-ok" : "status-error"}>
+            {posError}
+          </p>
         )}
 
-        {posError && <p className="status-error">{posError}</p>}
-
         {!activeOrder ? (
-          <p className="muted-text">Crea una comanda o haz clic en un producto para empezar.</p>
+          <div className="cart-detail">
+            <div className="inline-form">
+              <select
+                aria-label="Canal de venta"
+                value={draftChannel}
+                onChange={(e) => setDraftChannel(e.target.value as OrderChannel)}
+              >
+                <option value="dine_in">Mesa</option>
+                <option value="takeout">Para llevar</option>
+                <option value="delivery">Delivery</option>
+              </select>
+              <input
+                type="text"
+                placeholder="Mesa o referencia..."
+                value={draftTableLabel}
+                onChange={(e) => setDraftTableLabel(e.target.value)}
+              />
+            </div>
+
+            {draftItems.length === 0 ? (
+              <p className="muted-text">
+                Haz clic en los productos para armar el carrito. El número de comanda se asignará al
+                enviar a cocina o cobrar.
+              </p>
+            ) : (
+              <>
+                <ul className="cart-items-list">
+                  {draftItems.map((item) => (
+                    <li key={item.product.id} className="cart-item">
+                      <div>
+                        <strong>{item.product.name}</strong>
+                        <div className="muted-text">
+                          {item.quantity} × {currencyFormatter.format(Number(item.product.price))} ={" "}
+                          {currencyFormatter.format(Number(item.product.price) * item.quantity)}
+                        </div>
+                      </div>
+                      <div className="cart-item-actions">
+                        <button
+                          type="button"
+                          className="btn-secondary btn-sm"
+                          title="Disminuir cantidad"
+                          onClick={() => updateDraftQty(item.product.id, -1)}
+                        >
+                          -
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-secondary btn-sm"
+                          title="Aumentar cantidad"
+                          onClick={() => updateDraftQty(item.product.id, 1)}
+                        >
+                          +
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-secondary btn-sm"
+                          title="Eliminar producto del carrito"
+                          onClick={() => removeDraftItem(item.product.id)}
+                        >
+                          Quitar
+                        </button>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+
+                <div className="cart-total">
+                  <span>Total:</span>
+                  <strong>{currencyFormatter.format(draftTotal)}</strong>
+                </div>
+
+                <div className="cart-status-actions">
+                  <button
+                    type="button"
+                    className="btn-primary btn-sm"
+                    title="Crear comanda y enviar a cocina"
+                    disabled={confirmDraftMutation.isPending}
+                    onClick={() => confirmDraftMutation.mutate("sent_to_kitchen")}
+                  >
+                    Enviar a cocina
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-primary btn-sm"
+                    title="Crear comanda y marcar como pagada"
+                    disabled={confirmDraftMutation.isPending}
+                    onClick={() => confirmDraftMutation.mutate("paid")}
+                  >
+                    Cobrar / Pagada
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
         ) : (
           <div className="cart-detail">
             <div className="cart-meta">
               <span>
-                Orden <strong>#{activeOrder.id}</strong>
+                {CHANNEL_LABELS[activeOrder.channel]}
+                {activeOrder.table_label ? ` (${activeOrder.table_label})` : ""}
               </span>
               <span className="role-badge">{STATUS_LABELS[activeOrder.status]}</span>
             </div>
 
             {activeOrder.items.length === 0 ? (
-              <p className="muted-text">El carrito está vacío.</p>
+              <p className="muted-text">La comanda no tiene ítems activos.</p>
             ) : (
               <ul className="cart-items-list">
-                {activeOrder.items.map((item) => {
-                  const isCancelled = item.status === "cancelled";
-                  return (
-                    <li
-                      key={item.id}
-                      className={isCancelled ? "cart-item cancelled" : "cart-item"}
-                    >
-                      <div>
-                        <strong>{item.product_name_snapshot}</strong>
-                        <div className="muted-text">
-                          {item.quantity} ×{" "}
-                          {currencyFormatter.format(Number(item.unit_price_snapshot))} ={" "}
-                          {currencyFormatter.format(Number(item.subtotal))}
+                {activeOrder.items
+                  .filter(
+                    (item) => !(activeOrder.status === "open" && item.status === "cancelled"),
+                  )
+                  .map((item) => {
+                    const isCancelled = item.status === "cancelled";
+                    return (
+                      <li
+                        key={item.id}
+                        className={isCancelled ? "cart-item cancelled" : "cart-item"}
+                      >
+                        <div>
+                          <strong>{item.product_name_snapshot}</strong>
+                          <div className="muted-text">
+                            {item.quantity} ×{" "}
+                            {currencyFormatter.format(Number(item.unit_price_snapshot))} ={" "}
+                            {currencyFormatter.format(Number(item.subtotal))}
+                          </div>
                         </div>
-                      </div>
 
-                      {!isCancelled && activeOrder.status === "open" && (
-                        <div className="cart-item-actions">
-                          <button
-                            type="button"
-                            className="btn-secondary btn-sm"
-                            title="Disminuir cantidad"
-                            disabled={item.quantity <= 1}
-                            onClick={() =>
-                              updateQtyMutation.mutate({
-                                orderId: activeOrder.id,
-                                itemId: item.id,
-                                quantity: item.quantity - 1,
-                              })
-                            }
-                          >
-                            -
-                          </button>
-                          <button
-                            type="button"
-                            className="btn-secondary btn-sm"
-                            title="Aumentar cantidad"
-                            onClick={() =>
-                              updateQtyMutation.mutate({
-                                orderId: activeOrder.id,
-                                itemId: item.id,
-                                quantity: item.quantity + 1,
-                              })
-                            }
-                          >
-                            +
-                          </button>
-                          <button
-                            type="button"
-                            className="btn-secondary btn-sm"
-                            title="Quitar ítem del carrito"
-                            onClick={() =>
-                              removeItemMutation.mutate({
-                                orderId: activeOrder.id,
-                                itemId: item.id,
-                              })
-                            }
-                          >
-                            Quitar
-                          </button>
-                        </div>
-                      )}
-
-                      {!isCancelled &&
-                        activeOrder.status !== "open" &&
-                        activeOrder.status !== "paid" &&
-                        activeOrder.status !== "cancelled" && (
-                          <button
-                            type="button"
-                            className="btn-secondary btn-sm"
-                            title="Cancelar ítem con motivo obligatorio"
-                            onClick={() =>
-                              handleCancelItem(
-                                activeOrder.id,
-                                item.id,
-                                item.product_name_snapshot,
-                              )
-                            }
-                          >
-                            Cancelar ítem
-                          </button>
+                        {!isCancelled && activeOrder.status === "open" && (
+                          <div className="cart-item-actions">
+                            <button
+                              type="button"
+                              className="btn-secondary btn-sm"
+                              title="Disminuir cantidad"
+                              disabled={item.quantity <= 1}
+                              onClick={() =>
+                                updateQtyMutation.mutate({
+                                  orderId: activeOrder.id,
+                                  itemId: item.id,
+                                  quantity: item.quantity - 1,
+                                })
+                              }
+                            >
+                              -
+                            </button>
+                            <button
+                              type="button"
+                              className="btn-secondary btn-sm"
+                              title="Aumentar cantidad"
+                              onClick={() =>
+                                updateQtyMutation.mutate({
+                                  orderId: activeOrder.id,
+                                  itemId: item.id,
+                                  quantity: item.quantity + 1,
+                                })
+                              }
+                            >
+                              +
+                            </button>
+                            <button
+                              type="button"
+                              className="btn-secondary btn-sm"
+                              title="Quitar ítem del carrito"
+                              onClick={() =>
+                                removeItemMutation.mutate({
+                                  orderId: activeOrder.id,
+                                  itemId: item.id,
+                                })
+                              }
+                            >
+                              Quitar
+                            </button>
+                          </div>
                         )}
-                    </li>
-                  );
-                })}
+
+                        {!isCancelled &&
+                          activeOrder.status !== "open" &&
+                          activeOrder.status !== "paid" &&
+                          activeOrder.status !== "cancelled" && (
+                            <button
+                              type="button"
+                              className="btn-secondary btn-sm"
+                              title="Cancelar ítem con motivo obligatorio"
+                              onClick={() =>
+                                handleCancelItem(
+                                  activeOrder.id,
+                                  item.id,
+                                  item.product_name_snapshot,
+                                )
+                              }
+                            >
+                              Cancelar ítem
+                            </button>
+                          )}
+                      </li>
+                    );
+                  })}
               </ul>
             )}
 
