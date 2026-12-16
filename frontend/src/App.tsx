@@ -1,10 +1,17 @@
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { checkBackendHealth } from "./api/health";
 import { AuthGuard } from "./components/AuthGuard";
 import { useAuth } from "./hooks/useAuth";
+import { CatalogPage } from "./pages/Catalog/CatalogPage";
+
+type ActiveTab = "catalog" | "status";
 
 export default function App() {
   const { user, isAuthenticated, isLoading, login, logout } = useAuth();
+  const [activeTab, setActiveTab] = useState<ActiveTab>("catalog");
+  const token = localStorage.getItem("lena_sabor_access_token") ?? "";
+
   const healthQuery = useQuery({
     queryKey: ["backend-health"],
     queryFn: checkBackendHealth,
@@ -36,18 +43,39 @@ export default function App() {
           </div>
         </header>
 
-        <section className="status-card">
-          <h2>Estado del Sistema</h2>
-          {healthQuery.isLoading && <p>Conectando con la API...</p>}
-          {healthQuery.isError && (
-            <p className="status-error">No se pudo conectar con el backend.</p>
-          )}
-          {healthQuery.data && (
-            <p className="status-ok">
-              API operativa: <strong>{healthQuery.data.status}</strong>
-            </p>
-          )}
-        </section>
+        <nav className="nav-tabs">
+          <button
+            type="button"
+            className={activeTab === "catalog" ? "nav-tab active" : "nav-tab"}
+            onClick={() => setActiveTab("catalog")}
+          >
+            Catálogo
+          </button>
+          <button
+            type="button"
+            className={activeTab === "status" ? "nav-tab active" : "nav-tab"}
+            onClick={() => setActiveTab("status")}
+          >
+            Estado del Sistema
+          </button>
+        </nav>
+
+        {activeTab === "catalog" && user && <CatalogPage token={token} role={user.role} />}
+
+        {activeTab === "status" && (
+          <section className="status-card">
+            <h2>Estado del Sistema</h2>
+            {healthQuery.isLoading && <p>Conectando con la API...</p>}
+            {healthQuery.isError && (
+              <p className="status-error">No se pudo conectar con el backend.</p>
+            )}
+            {healthQuery.data && (
+              <p className="status-ok">
+                API operativa: <strong>{healthQuery.data.status}</strong>
+              </p>
+            )}
+          </section>
+        )}
       </main>
     </AuthGuard>
   );

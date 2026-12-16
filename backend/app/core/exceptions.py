@@ -64,6 +64,24 @@ class InactiveUserError(AppError):
         )
 
 
+class NotFoundError(AppError):
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(
+            code=code,
+            message=message,
+            status_code=status.HTTP_404_NOT_FOUND,
+        )
+
+
+class ConflictError(AppError):
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(
+            code=code,
+            message=message,
+            status_code=status.HTTP_409_CONFLICT,
+        )
+
+
 async def app_error_handler(request: Request, exc: AppError) -> JSONResponse:
     """Devuelve errores de negocio en el formato estándar del proyecto."""
     request_id = getattr(request.state, "request_id", None) or str(uuid.uuid4())
