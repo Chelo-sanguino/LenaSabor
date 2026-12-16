@@ -22,6 +22,11 @@ class Settings(BaseSettings):
     )
     redis_url: str = "redis://redis:6379/0"
 
+    jwt_secret_key: str = "changeme_jwt_secret_key_at_least_32_characters"
+    jwt_algorithm: str = "HS256"
+    jwt_access_token_expire_minutes: int = 30
+    jwt_refresh_token_expire_days: int = 7
+
     backend_cors_origins: str = "http://localhost:15173"
 
     @property

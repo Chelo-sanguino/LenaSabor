@@ -62,6 +62,10 @@ services:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-changeme_minio_password}
       MINIO_BUCKET: ${MINIO_BUCKET:-lena-sabor-tickets}
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:-changeme_jwt_secret_key_at_least_32_characters}
+      JWT_ALGORITHM: ${JWT_ALGORITHM:-HS256}
+      JWT_ACCESS_TOKEN_EXPIRE_MINUTES: ${JWT_ACCESS_TOKEN_EXPIRE_MINUTES:-30}
+      JWT_REFRESH_TOKEN_EXPIRE_DAYS: ${JWT_REFRESH_TOKEN_EXPIRE_DAYS:-7}
       BACKEND_CORS_ORIGINS: ${BACKEND_CORS_ORIGINS:-http://localhost:15173}
     ports:
       - "${BACKEND_HOST_PORT:-18000}:8000"
