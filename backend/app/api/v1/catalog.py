@@ -198,13 +198,17 @@ async def create_product(
         branch_id=auth.branch_id,
         category_id=payload.category_id,
         name=payload.name.strip(),
-        sku=payload.sku,
+        sku=payload.sku.strip() if payload.sku and payload.sku.strip() else None,
         description=payload.description,
         price=payload.price,
         cost=payload.cost,
         is_beverage=payload.is_beverage,
     )
     db.add(product)
+    await db.flush()
+    if product.sku is None:
+        prefix = "BEB" if product.is_beverage else "PLA"
+        product.sku = f"{prefix}-{product.id:04d}"
     await db.commit()
     result = await db.execute(
         select(Product).options(selectinload(Product.modifiers)).where(Product.id == product.id)

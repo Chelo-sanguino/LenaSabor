@@ -126,6 +126,7 @@ async def test_catalog_crud_accent_search_and_soft_delete(
         prod_data = prod_res.json()
         assert Decimal(prod_data["price"]) == Decimal("22.50")
         prod_id = prod_data["id"]
+        assert prod_data["sku"] == f"BEB-{prod_id:04d}"
 
         # Agregar modificador
         mod_res = await client.post(
