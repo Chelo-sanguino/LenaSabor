@@ -1,11 +1,5 @@
 export type OrderChannel = "dine_in" | "takeout" | "delivery";
-export type OrderStatus =
-  | "open"
-  | "sent_to_kitchen"
-  | "ready"
-  | "delivered"
-  | "paid"
-  | "cancelled";
+export type OrderStatus = "open" | "pending_payment" | "paid" | "cancelled";
 
 export interface OrderItem {
   id: number;
@@ -146,11 +140,12 @@ export async function transitionOrderStatus(
   token: string,
   orderId: number,
   status: OrderStatus,
+  markPrinted = false,
 ): Promise<Order> {
   const res = await fetch(`${API_BASE_URL}/orders/${orderId}/status`, {
     method: "PATCH",
     headers: authHeaders(token),
-    body: JSON.stringify({ status }),
+    body: JSON.stringify({ status, mark_printed: markPrinted }),
   });
   if (!res.ok) throw new Error(await parseApiError(res, "No se pudo cambiar el estado"));
   return (await res.json()) as Order;

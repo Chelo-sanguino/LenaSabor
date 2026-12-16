@@ -14,9 +14,7 @@ class OrderStatus(StrEnum):
     """Estados posibles de una orden/comanda."""
 
     OPEN = "open"
-    SENT_TO_KITCHEN = "sent_to_kitchen"
-    READY = "ready"
-    DELIVERED = "delivered"
+    PENDING_PAYMENT = "pending_payment"
     PAID = "paid"
     CANCELLED = "cancelled"
 

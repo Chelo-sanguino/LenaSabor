@@ -146,25 +146,26 @@ async def test_order_cart_state_machine_and_audit(orders_env: dict[str, object])
         order_check = await client.get(f"/api/v1/orders/{order_id}", headers=cash_headers)
         assert Decimal(order_check.json()["items"][0]["unit_price_snapshot"]) == Decimal("15.00")
 
-        # 5. Transición inválida: open -> ready debe devolver 409
+        # 5. Enviar a cocina: open -> pending_payment con mark_printed=True
+        sent_res = await client.patch(
+            f"/api/v1/orders/{order_id}/status",
+            headers=cash_headers,
+            json={"status": "pending_payment", "mark_printed": True},
+        )
+        assert sent_res.status_code == 200
+        assert sent_res.json()["status"] == "pending_payment"
+        assert sent_res.json()["printed_at"] is not None
+
+        # 6. Transición inválida: pending_payment -> open debe devolver 409
         invalid_status = await client.patch(
             f"/api/v1/orders/{order_id}/status",
             headers=cash_headers,
-            json={"status": "ready"},
+            json={"status": "open"},
         )
         assert invalid_status.status_code == 409
         assert invalid_status.json()["error"]["code"] == "INVALID_ORDER_TRANSITION"
 
-        # 6. Enviar a cocina (open -> sent_to_kitchen)
-        sent_res = await client.patch(
-            f"/api/v1/orders/{order_id}/status",
-            headers=cash_headers,
-            json={"status": "sent_to_kitchen"},
-        )
-        assert sent_res.status_code == 200
-        assert sent_res.json()["status"] == "sent_to_kitchen"
-
-        # 7. DELETE directo tras enviar a cocina debe fallar (409)
+        # 7. DELETE directo tras enviar a cocina / por cobrar debe fallar (409)
         del_blocked = await client.delete(
             f"/api/v1/orders/{order_id}/items/{item_id}",
             headers=cash_headers,

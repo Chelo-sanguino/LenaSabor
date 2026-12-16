@@ -24,10 +24,8 @@ from app.schemas.orders import (
 router = APIRouter(prefix="/orders", tags=["orders"])
 
 ALLOWED_TRANSITIONS: dict[OrderStatus, set[OrderStatus]] = {
-    OrderStatus.OPEN: {OrderStatus.SENT_TO_KITCHEN, OrderStatus.PAID, OrderStatus.CANCELLED},
-    OrderStatus.SENT_TO_KITCHEN: {OrderStatus.READY, OrderStatus.CANCELLED},
-    OrderStatus.READY: {OrderStatus.DELIVERED, OrderStatus.CANCELLED},
-    OrderStatus.DELIVERED: {OrderStatus.PAID, OrderStatus.CANCELLED},
+    OrderStatus.OPEN: {OrderStatus.PENDING_PAYMENT, OrderStatus.PAID, OrderStatus.CANCELLED},
+    OrderStatus.PENDING_PAYMENT: {OrderStatus.PAID, OrderStatus.CANCELLED},
     OrderStatus.PAID: set(),
     OrderStatus.CANCELLED: set(),
 }
@@ -131,7 +129,7 @@ async def add_order_item(
 ) -> Order:
     """Agrega un ítem al carrito guardando snapshot de nombre y precio."""
     order = await _load_order(db, order_id, auth.branch_id)
-    if order.status not in {OrderStatus.OPEN.value, OrderStatus.SENT_TO_KITCHEN.value}:
+    if order.status not in {OrderStatus.OPEN.value, OrderStatus.PENDING_PAYMENT.value}:
         raise ConflictError(
             "ORDER_NOT_EDITABLE",
             "No se pueden agregar ítems en el estado actual de la orden",
@@ -310,6 +308,8 @@ async def update_order_status(
         )
 
     order.status = target.value
+    if payload.mark_printed and order.printed_at is None:
+        order.printed_at = datetime.now(UTC)
     order.updated_at = datetime.now(UTC)
     await db.commit()
     return await _load_order(db, order.id, auth.branch_id)

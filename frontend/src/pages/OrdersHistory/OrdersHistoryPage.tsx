@@ -21,16 +21,14 @@ const currencyFormatter = new Intl.NumberFormat("es-BO", {
 
 const STATUS_LABELS: Record<OrderStatus, string> = {
   open: "Abierta",
-  sent_to_kitchen: "En cocina",
-  ready: "Lista",
-  delivered: "Entregada",
+  pending_payment: "Por cobrar",
   paid: "Pagada",
   cancelled: "Cancelada",
 };
 
 const CHANNEL_LABELS: Record<OrderChannel, string> = {
-  dine_in: "Mesa",
-  takeout: "Para llevar",
+  dine_in: "Para mesa",
+  takeout: "Para recoger",
   delivery: "Delivery",
 };
 
@@ -88,7 +86,7 @@ export function OrdersHistoryPage({ token, onEditOrderInPOS }: OrdersHistoryPage
         <div className="history-list">
           {orders.map((order) => {
             const canEditOrIncrease =
-              order.status === "open" || order.status === "sent_to_kitchen";
+              order.status === "open" || order.status === "pending_payment";
             const canCancel = order.status !== "paid" && order.status !== "cancelled";
 
             return (

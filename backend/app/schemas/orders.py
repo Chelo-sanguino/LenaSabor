@@ -19,6 +19,7 @@ class OrderStatusUpdate(BaseModel):
     """Payload para cambiar el estado de una orden."""
 
     status: OrderStatus
+    mark_printed: bool = False
 
 
 class OrderItemCreate(BaseModel):

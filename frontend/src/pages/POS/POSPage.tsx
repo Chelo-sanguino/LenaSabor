@@ -32,16 +32,14 @@ const currencyFormatter = new Intl.NumberFormat("es-BO", {
 
 const STATUS_LABELS: Record<OrderStatus, string> = {
   open: "Abierta",
-  sent_to_kitchen: "En cocina",
-  ready: "Lista",
-  delivered: "Entregada",
+  pending_payment: "Por cobrar",
   paid: "Pagada",
   cancelled: "Cancelada",
 };
 
 const CHANNEL_LABELS: Record<OrderChannel, string> = {
-  dine_in: "Mesa",
-  takeout: "Para llevar",
+  dine_in: "Para mesa",
+  takeout: "Para recoger",
   delivery: "Delivery",
 };
 
@@ -87,7 +85,7 @@ export function POSPage({ token, selectedOrderId, onSelectOrderId }: POSPageProp
   const handleProductClick = (product: Product) => {
     setPosError(null);
     if (activeOrder) {
-      if (activeOrder.status !== "open" && activeOrder.status !== "sent_to_kitchen") {
+      if (activeOrder.status !== "open" && activeOrder.status !== "pending_payment") {
         setPosError("Esta comanda ya está cerrada. Haz clic en 'Nuevo carrito' para otra venta.");
         return;
       }
@@ -121,7 +119,7 @@ export function POSPage({ token, selectedOrderId, onSelectOrderId }: POSPageProp
   };
 
   const confirmDraftMutation = useMutation({
-    mutationFn: async (targetStatus: "sent_to_kitchen" | "paid") => {
+    mutationFn: async (vars: { targetStatus: "pending_payment" | "paid"; markPrinted: boolean }) => {
       if (draftItems.length === 0) {
         throw new Error("Agrega al menos un producto al carrito");
       }
@@ -135,16 +133,16 @@ export function POSPage({ token, selectedOrderId, onSelectOrderId }: POSPageProp
           quantity: item.quantity,
         });
       }
-      return transitionOrderStatus(token, created.id, targetStatus);
+      return transitionOrderStatus(token, created.id, vars.targetStatus, vars.markPrinted);
     },
     onSuccess: (created) => {
       setDraftItems([]);
       setDraftTableLabel("");
-      setPosError(null);
       onSelectOrderId(null);
       queryClient.invalidateQueries({ queryKey: ["orders"] });
+      const printedMsg = created.printed_at ? " (impresa)" : "";
       setPosError(
-        `Comanda #${created.id} registrada como ${STATUS_LABELS[created.status]}.`,
+        `Comanda #${created.id} registrada como ${STATUS_LABELS[created.status]}${printedMsg}.`,
       );
     },
     onError: (err: Error) => setPosError(err.message),
@@ -172,8 +170,8 @@ export function POSPage({ token, selectedOrderId, onSelectOrderId }: POSPageProp
   });
 
   const statusMutation = useMutation({
-    mutationFn: (vars: { orderId: number; status: OrderStatus }) =>
-      transitionOrderStatus(token, vars.orderId, vars.status),
+    mutationFn: (vars: { orderId: number; status: OrderStatus; markPrinted?: boolean }) =>
+      transitionOrderStatus(token, vars.orderId, vars.status, vars.markPrinted ?? false),
     onSuccess: syncOrder,
     onError: (err: Error) => setPosError(err.message),
   });
@@ -261,8 +259,8 @@ export function POSPage({ token, selectedOrderId, onSelectOrderId }: POSPageProp
                 value={draftChannel}
                 onChange={(e) => setDraftChannel(e.target.value as OrderChannel)}
               >
-                <option value="dine_in">Mesa</option>
-                <option value="takeout">Para llevar</option>
+                <option value="dine_in">Para mesa</option>
+                <option value="takeout">Para recoger</option>
                 <option value="delivery">Delivery</option>
               </select>
               <input
@@ -329,20 +327,44 @@ export function POSPage({ token, selectedOrderId, onSelectOrderId }: POSPageProp
                   <button
                     type="button"
                     className="btn-primary btn-sm"
-                    title="Crear comanda y enviar a cocina"
+                    title="Crear comanda, marcarla impresa automáticamente y dejarla por cobrar"
                     disabled={confirmDraftMutation.isPending}
-                    onClick={() => confirmDraftMutation.mutate("sent_to_kitchen")}
+                    onClick={() =>
+                      confirmDraftMutation.mutate({
+                        targetStatus: "pending_payment",
+                        markPrinted: true,
+                      })
+                    }
                   >
                     Enviar a cocina
                   </button>
                   <button
                     type="button"
-                    className="btn-primary btn-sm"
-                    title="Crear comanda y marcar como pagada"
+                    className="btn-secondary btn-sm"
+                    title="Crear comanda en estado Por cobrar sin imprimir"
                     disabled={confirmDraftMutation.isPending}
-                    onClick={() => confirmDraftMutation.mutate("paid")}
+                    onClick={() =>
+                      confirmDraftMutation.mutate({
+                        targetStatus: "pending_payment",
+                        markPrinted: false,
+                      })
+                    }
                   >
-                    Cobrar / Pagada
+                    Por cobrar
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-primary btn-sm"
+                    title="Crear comanda y marcarla como pagada"
+                    disabled={confirmDraftMutation.isPending}
+                    onClick={() =>
+                      confirmDraftMutation.mutate({
+                        targetStatus: "paid",
+                        markPrinted: false,
+                      })
+                    }
+                  >
+                    Pagada
                   </button>
                 </div>
               </>
@@ -461,54 +483,46 @@ export function POSPage({ token, selectedOrderId, onSelectOrderId }: POSPageProp
 
             <div className="cart-status-actions">
               {activeOrder.status === "open" && (
-                <button
-                  type="button"
-                  className="btn-primary btn-sm"
-                  title="Enviar comanda a cocina"
-                  onClick={() =>
-                    statusMutation.mutate({
-                      orderId: activeOrder.id,
-                      status: "sent_to_kitchen",
-                    })
-                  }
-                >
-                  Enviar a cocina
-                </button>
+                <>
+                  <button
+                    type="button"
+                    className="btn-primary btn-sm"
+                    title="Enviar a cocina, marcar impresa y pasar a Por cobrar"
+                    onClick={() =>
+                      statusMutation.mutate({
+                        orderId: activeOrder.id,
+                        status: "pending_payment",
+                        markPrinted: true,
+                      })
+                    }
+                  >
+                    Enviar a cocina
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-secondary btn-sm"
+                    title="Pasar comanda a Por cobrar"
+                    onClick={() =>
+                      statusMutation.mutate({
+                        orderId: activeOrder.id,
+                        status: "pending_payment",
+                      })
+                    }
+                  >
+                    Por cobrar
+                  </button>
+                </>
               )}
-              {activeOrder.status === "sent_to_kitchen" && (
+              {(activeOrder.status === "open" || activeOrder.status === "pending_payment") && (
                 <button
                   type="button"
                   className="btn-primary btn-sm"
-                  title="Marcar comanda como lista"
-                  onClick={() =>
-                    statusMutation.mutate({ orderId: activeOrder.id, status: "ready" })
-                  }
-                >
-                  Marcar lista
-                </button>
-              )}
-              {activeOrder.status === "ready" && (
-                <button
-                  type="button"
-                  className="btn-primary btn-sm"
-                  title="Marcar comanda como entregada"
-                  onClick={() =>
-                    statusMutation.mutate({ orderId: activeOrder.id, status: "delivered" })
-                  }
-                >
-                  Entregar
-                </button>
-              )}
-              {(activeOrder.status === "open" || activeOrder.status === "delivered") && (
-                <button
-                  type="button"
-                  className="btn-primary btn-sm"
-                  title="Marcar orden como pagada"
+                  title="Marcar comanda como pagada"
                   onClick={() =>
                     statusMutation.mutate({ orderId: activeOrder.id, status: "paid" })
                   }
                 >
-                  Cobrar / Pagada
+                  Pagada
                 </button>
               )}
             </div>
