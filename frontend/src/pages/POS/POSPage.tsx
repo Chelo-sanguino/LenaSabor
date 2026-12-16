@@ -6,12 +6,15 @@ import {
   cancelOrderItem,
   createOrder,
   fetchOrders,
+  openTicketPdf,
+  payOrder,
   removeOpenOrderItem,
   transitionOrderStatus,
   updateOrderItemQty,
   type Order,
   type OrderChannel,
   type OrderStatus,
+  type PaymentMethod,
 } from "../../api/orders";
 
 interface POSPageProps {
@@ -52,6 +55,8 @@ export function POSPage({ token, selectedOrderId, onSelectOrderId }: POSPageProp
   const [draftItems, setDraftItems] = useState<DraftCartItem[]>([]);
   const [draftChannel, setDraftChannel] = useState<OrderChannel>("dine_in");
   const [draftTableLabel, setDraftTableLabel] = useState("");
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("cash");
+  const [receivedAmount, setReceivedAmount] = useState("");
   const [posError, setPosError] = useState<string | null>(null);
 
   const productsQuery = useQuery({
@@ -133,17 +138,47 @@ export function POSPage({ token, selectedOrderId, onSelectOrderId }: POSPageProp
           quantity: item.quantity,
         });
       }
+      if (vars.targetStatus === "paid") {
+        return payOrder(
+          token,
+          created.id,
+          {
+            method: paymentMethod,
+            received_amount: receivedAmount.trim() || undefined,
+          },
+          crypto.randomUUID(),
+        );
+      }
       return transitionOrderStatus(token, created.id, vars.targetStatus, vars.markPrinted);
     },
     onSuccess: (created) => {
       setDraftItems([]);
       setDraftTableLabel("");
+      setReceivedAmount("");
       onSelectOrderId(null);
       queryClient.invalidateQueries({ queryKey: ["orders"] });
       const printedMsg = created.printed_at ? " (impresa)" : "";
       setPosError(
         `Comanda #${created.id} registrada como ${STATUS_LABELS[created.status]}${printedMsg}.`,
       );
+    },
+    onError: (err: Error) => setPosError(err.message),
+  });
+
+  const payExistingMutation = useMutation({
+    mutationFn: (orderId: number) =>
+      payOrder(
+        token,
+        orderId,
+        {
+          method: paymentMethod,
+          received_amount: receivedAmount.trim() || undefined,
+        },
+        crypto.randomUUID(),
+      ),
+    onSuccess: (updated) => {
+      setReceivedAmount("");
+      syncOrder(updated);
     },
     onError: (err: Error) => setPosError(err.message),
   });
@@ -323,6 +358,26 @@ export function POSPage({ token, selectedOrderId, onSelectOrderId }: POSPageProp
                   <strong>{currencyFormatter.format(draftTotal)}</strong>
                 </div>
 
+                <div className="inline-form">
+                  <select
+                    aria-label="Método de pago"
+                    value={paymentMethod}
+                    onChange={(e) => setPaymentMethod(e.target.value as PaymentMethod)}
+                  >
+                    <option value="cash">Efectivo</option>
+                    <option value="qr">QR</option>
+                    <option value="card">Tarjeta</option>
+                  </select>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    placeholder="Monto recibido (opcional)"
+                    value={receivedAmount}
+                    onChange={(e) => setReceivedAmount(e.target.value)}
+                  />
+                </div>
+
                 <div className="cart-status-actions">
                   <button
                     type="button"
@@ -481,6 +536,28 @@ export function POSPage({ token, selectedOrderId, onSelectOrderId }: POSPageProp
               <strong>{currencyFormatter.format(Number(activeOrder.total))}</strong>
             </div>
 
+            {(activeOrder.status === "open" || activeOrder.status === "pending_payment") && (
+              <div className="inline-form">
+                <select
+                  aria-label="Método de pago"
+                  value={paymentMethod}
+                  onChange={(e) => setPaymentMethod(e.target.value as PaymentMethod)}
+                >
+                  <option value="cash">Efectivo</option>
+                  <option value="qr">QR</option>
+                  <option value="card">Tarjeta</option>
+                </select>
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  placeholder="Monto recibido (opcional)"
+                  value={receivedAmount}
+                  onChange={(e) => setReceivedAmount(e.target.value)}
+                />
+              </div>
+            )}
+
             <div className="cart-status-actions">
               {activeOrder.status === "open" && (
                 <>
@@ -517,12 +594,21 @@ export function POSPage({ token, selectedOrderId, onSelectOrderId }: POSPageProp
                 <button
                   type="button"
                   className="btn-primary btn-sm"
-                  title="Marcar comanda como pagada"
-                  onClick={() =>
-                    statusMutation.mutate({ orderId: activeOrder.id, status: "paid" })
-                  }
+                  title="Cobrar comanda y generar ticket PDF"
+                  disabled={payExistingMutation.isPending}
+                  onClick={() => payExistingMutation.mutate(activeOrder.id)}
                 >
-                  Pagada
+                  Cobrar / Pagada
+                </button>
+              )}
+              {activeOrder.status === "paid" && (
+                <button
+                  type="button"
+                  className="btn-primary btn-sm"
+                  title="Abrir ticket PDF de 80mm"
+                  onClick={() => void openTicketPdf(token, activeOrder.id)}
+                >
+                  Ver Ticket PDF
                 </button>
               )}
             </div>

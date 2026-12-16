@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <style>
+      @page {
+        size: 80mm auto;
+        margin: 4mm;
+      }
+      body {
+        font-family: "DejaVu Sans", Arial, sans-serif;
+        font-size: 10px;
+        color: #111;
+        margin: 0;
+      }
+      .center {
+        text-align: center;
+      }
+      .bold {
+        font-weight: bold;
+      }
+      .divider {
+        border-top: 1px dashed #333;
+        margin: 6px 0;
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+      }
+      th,
+      td {
+        padding: 2px 0;
+        vertical-align: top;
+      }
+      .right {
+        text-align: right;
+      }
+      .totals td {
+        padding: 2px 0;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="center">
+      <div class="bold" style="font-size: 13px;">LEÑA Y SABOR</div>
+      <div>{{ snapshot.branch_name }}</div>
+      <div>Comanda #{{ snapshot.order_id }} · {{ snapshot.channel_label }}</div>
+      {% if snapshot.table_label %}
+      <div>Ref: {{ snapshot.table_label }}</div>
+      {% endif %}
+      <div>Fecha negocio: {{ snapshot.business_date }}</div>
+      <div>Emitido: {{ snapshot.paid_at_local }}</div>
+    </div>
+
+    <div class="divider"></div>
+
+    <table>
+      <thead>
+        <tr>
+          <th align="left">Cant</th>
+          <th align="left">Producto</th>
+          <th class="right">Subt.</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for item in snapshot["items"] %}
+        <tr>
+          <td>{{ item.quantity }}</td>
+          <td>{{ item.product_name }}</td>
+          <td class="right">{{ item.subtotal }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+
+    <div class="divider"></div>
+
+    <table class="totals">
+      <tr>
+        <td class="bold">TOTAL</td>
+        <td class="right bold">Bs {{ snapshot.total }}</td>
+      </tr>
+      <tr>
+        <td>Método: {{ snapshot.payment_method_label }}</td>
+        <td class="right">Recibido: Bs {{ snapshot.received_amount }}</td>
+      </tr>
+      <tr>
+        <td>Cajero: {{ snapshot.cashier_name }}</td>
+        <td class="right">Cambio: Bs {{ snapshot.change_amount }}</td>
+      </tr>
+    </table>
+
+    <div class="divider"></div>
+    <div class="center">¡Gracias por su preferencia!</div>
+  </body>
+</html>
