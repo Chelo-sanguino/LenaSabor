@@ -14,6 +14,8 @@ interface CatalogPageProps {
   role: UserRole;
 }
 
+const NEW_CATEGORY_OPTION = "__new__";
+
 const currencyFormatter = new Intl.NumberFormat("es-BO", {
   style: "currency",
   currency: "BOB",
@@ -27,12 +29,11 @@ export function CatalogPage({ token, role }: CatalogPageProps) {
   const [selectedCategoryId, setSelectedCategoryId] = useState<number | null>(null);
   const [onlyBeverages, setOnlyBeverages] = useState(false);
 
+  const [categorySelection, setCategorySelection] = useState<string>("");
   const [newCategoryName, setNewCategoryName] = useState("");
   const [newName, setNewName] = useState("");
-  const [newSku, setNewSku] = useState("");
   const [newPrice, setNewPrice] = useState("");
   const [newCost, setNewCost] = useState("0.00");
-  const [newCategoryId, setNewCategoryId] = useState<string>("");
   const [newIsBeverage, setNewIsBeverage] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
@@ -51,32 +52,42 @@ export function CatalogPage({ token, role }: CatalogPageProps) {
       }),
   });
 
-  const createCategoryMutation = useMutation({
-    mutationFn: (name: string) => createCategory(token, { name }),
-    onSuccess: () => {
-      setNewCategoryName("");
-      queryClient.invalidateQueries({ queryKey: ["categories"] });
-    },
-    onError: (err: Error) => setFormError(err.message),
-  });
+  const categories = categoriesQuery.data ?? [];
+  const effectiveCategorySelection =
+    categorySelection || (categories[0] ? String(categories[0].id) : NEW_CATEGORY_OPTION);
+  const isCreatingNewCategory = effectiveCategorySelection === NEW_CATEGORY_OPTION;
 
   const createProductMutation = useMutation({
-    mutationFn: () =>
-      createProduct(token, {
-        category_id: Number(newCategoryId || categoriesQuery.data?.[0]?.id),
+    mutationFn: async () => {
+      let targetCategoryId: number;
+      if (isCreatingNewCategory) {
+        const trimmed = newCategoryName.trim();
+        if (!trimmed) {
+          throw new Error("Ingresa el nombre de la nueva categoría");
+        }
+        const createdCategory = await createCategory(token, { name: trimmed });
+        targetCategoryId = createdCategory.id;
+      } else {
+        targetCategoryId = Number(effectiveCategorySelection);
+      }
+
+      return createProduct(token, {
+        category_id: targetCategoryId,
         name: newName,
-        sku: newSku || undefined,
         price: newPrice,
         cost: newCost || "0.00",
         is_beverage: newIsBeverage,
-      }),
-    onSuccess: () => {
+      });
+    },
+    onSuccess: (created) => {
+      setCategorySelection(String(created.category_id));
+      setNewCategoryName("");
       setNewName("");
-      setNewSku("");
       setNewPrice("");
       setNewCost("0.00");
       setNewIsBeverage(false);
       setFormError(null);
+      queryClient.invalidateQueries({ queryKey: ["categories"] });
       queryClient.invalidateQueries({ queryKey: ["products"] });
     },
     onError: (err: Error) => setFormError(err.message),
@@ -87,20 +98,12 @@ export function CatalogPage({ token, role }: CatalogPageProps) {
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["products"] }),
   });
 
-  const handleCategorySubmit = (e: FormEvent) => {
-    e.preventDefault();
-    if (!newCategoryName.trim()) return;
-    setFormError(null);
-    createCategoryMutation.mutate(newCategoryName.trim());
-  };
-
   const handleProductSubmit = (e: FormEvent) => {
     e.preventDefault();
     setFormError(null);
     createProductMutation.mutate();
   };
 
-  const categories = categoriesQuery.data ?? [];
   const products = productsQuery.data ?? [];
 
   return (
@@ -171,6 +174,7 @@ export function CatalogPage({ token, role }: CatalogPageProps) {
                       <button
                         type="button"
                         className="btn-secondary btn-sm"
+                        title={`Desactivar ${product.name}`}
                         onClick={() => deactivateMutation.mutate(product.id)}
                       >
                         Desactivar
@@ -186,74 +190,97 @@ export function CatalogPage({ token, role }: CatalogPageProps) {
 
       {canEdit && (
         <section className="status-card catalog-forms">
-          <h2>Gestión de Catálogo</h2>
+          <h2>Agregar Producto al Catálogo</h2>
           {formError && <p className="status-error">{formError}</p>}
 
-          <form onSubmit={handleCategorySubmit} className="inline-form">
-            <input
-              type="text"
-              placeholder="Nueva categoría..."
-              value={newCategoryName}
-              onChange={(e) => setNewCategoryName(e.target.value)}
-            />
-            <button type="submit" className="btn-secondary">
-              Agregar categoría
-            </button>
-          </form>
-
           <form onSubmit={handleProductSubmit} className="product-form">
-            <select
-              value={newCategoryId || String(categories[0]?.id ?? "")}
-              onChange={(e) => setNewCategoryId(e.target.value)}
-              required
-            >
-              {categories.map((cat) => (
-                <option key={cat.id} value={cat.id}>
-                  {cat.name}
-                </option>
-              ))}
-            </select>
-            <input
-              type="text"
-              placeholder="Nombre del producto"
-              value={newName}
-              onChange={(e) => setNewName(e.target.value)}
-              required
-            />
-            <input
-              type="text"
-              placeholder="SKU (opcional)"
-              value={newSku}
-              onChange={(e) => setNewSku(e.target.value)}
-            />
-            <input
-              type="number"
-              step="0.01"
-              min="0.01"
-              placeholder="Precio"
-              value={newPrice}
-              onChange={(e) => setNewPrice(e.target.value)}
-              required
-            />
-            <input
-              type="number"
-              step="0.01"
-              min="0.00"
-              placeholder="Costo"
-              value={newCost}
-              onChange={(e) => setNewCost(e.target.value)}
-            />
-            <label className="checkbox-inline">
-              <input
-                type="checkbox"
-                checked={newIsBeverage}
-                onChange={(e) => setNewIsBeverage(e.target.checked)}
-              />
-              <span>Es bebida</span>
+            <label className="form-field">
+              <span>Categoría</span>
+              <select
+                value={effectiveCategorySelection}
+                onChange={(e) => setCategorySelection(e.target.value)}
+                required
+              >
+                {categories.map((cat) => (
+                  <option key={cat.id} value={cat.id}>
+                    {cat.name}
+                  </option>
+                ))}
+                <option value={NEW_CATEGORY_OPTION}>+ Nueva categoría...</option>
+              </select>
             </label>
-            <button type="submit" className="btn-primary">
-              Crear producto
-            </button>
+
+            {isCreatingNewCategory && (
+              <label className="form-field">
+                <span>Nombre de nueva categoría</span>
+                <input
+                  type="text"
+                  placeholder="Ej. Postres"
+                  value={newCategoryName}
+                  onChange={(e) => setNewCategoryName(e.target.value)}
+                  required
+                />
+              </label>
+            )}
+
+            <label className="form-field">
+              <span>Nombre del producto</span>
+              <input
+                type="text"
+                placeholder="Ej. Limonada con hierbabuena"
+                value={newName}
+                onChange={(e) => setNewName(e.target.value)}
+                required
+              />
+            </label>
+
+            <label className="form-field">
+              <span>Precio de venta</span>
+              <input
+                type="number"
+                step="0.01"
+                min="0.01"
+                placeholder="0.00"
+                value={newPrice}
+                onChange={(e) => setNewPrice(e.target.value)}
+                required
+              />
+            </label>
+
+            <label className="form-field">
+              <span>Costo unitario</span>
+              <input
+                type="number"
+                step="0.01"
+                min="0.00"
+                placeholder="0.00"
+                value={newCost}
+                onChange={(e) => setNewCost(e.target.value)}
+              />
+            </label>
+
+            <label className="form-field checkbox-field">
+              <span>Tipo de producto</span>
+              <span className="checkbox-inline">
+                <input
+                  type="checkbox"
+                  checked={newIsBeverage}
+                  onChange={(e) => setNewIsBeverage(e.target.checked)}
+                />
+                <span>Es bebida</span>
+              </span>
+            </label>
+
+            <div className="form-actions">
+              <button
+                type="submit"
+                className="btn-primary"
+                title="Guardar nuevo producto en el catálogo"
+                disabled={createProductMutation.isPending}
+              >
+                {createProductMutation.isPending ? "Guardando..." : "Crear producto"}
+              </button>
+            </div>
           </form>
         </section>
       )}

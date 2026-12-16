@@ -235,7 +235,16 @@ body {
 
 .product-form {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-  gap: 0.75rem;
-  align-items: center;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 0.9rem;
+  align-items: end;
+}
+
+.checkbox-field {
+  justify-content: flex-end;
+}
+
+.form-actions {
+  display: flex;
+  align-items: flex-end;
 }
