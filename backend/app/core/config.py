@@ -22,6 +22,12 @@ class Settings(BaseSettings):
     )
     redis_url: str = "redis://redis:6379/0"
 
+    minio_endpoint: str = "minio:9000"
+    minio_root_user: str = "minioadmin"
+    minio_root_password: str = "changeme_minio_password"
+    minio_bucket: str = "lena-sabor-tickets"
+    minio_use_ssl: bool = False
+
     jwt_secret_key: str = "changeme_jwt_secret_key_at_least_32_characters"
     jwt_algorithm: str = "HS256"
     jwt_access_token_expire_minutes: int = 30

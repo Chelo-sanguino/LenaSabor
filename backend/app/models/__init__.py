@@ -7,6 +7,8 @@ from app.models.orders import (
     OrderItemEdit,
     OrderItemStatus,
     OrderStatus,
+    Payment,
+    PaymentMethod,
 )
 
 __all__ = [
@@ -18,6 +20,8 @@ __all__ = [
     "OrderItemEdit",
     "OrderItemStatus",
     "OrderStatus",
+    "Payment",
+    "PaymentMethod",
     "Product",
     "ProductModifier",
     "User",

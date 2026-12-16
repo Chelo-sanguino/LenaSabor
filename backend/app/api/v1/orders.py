@@ -1,27 +1,58 @@
+import logging
+import uuid
 from datetime import UTC, datetime
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Annotated, Any
+from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, Header, Query, Response, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.api.deps import AuthContext, get_current_auth, get_tenant_db
-from app.core.exceptions import ConflictError, NotFoundError
+from app.core.exceptions import AppError, ConflictError, NotFoundError
 from app.models.catalog import Product, ProductModifier
-from app.models.orders import Order, OrderItem, OrderItemEdit, OrderItemStatus, OrderStatus
+from app.models.orders import (
+    Order,
+    OrderItem,
+    OrderItemEdit,
+    OrderItemStatus,
+    OrderStatus,
+    Payment,
+)
 from app.schemas.orders import (
     OrderCancelRequest,
     OrderCreate,
     OrderItemCancel,
     OrderItemCreate,
     OrderItemUpdate,
+    OrderPayRequest,
     OrderResponse,
     OrderStatusUpdate,
 )
+from app.services.business_date import compute_business_date
+from app.services.tickets import (
+    download_ticket_pdf,
+    render_ticket_pdf,
+    ticket_object_key,
+    upload_ticket_pdf,
+)
 
 router = APIRouter(prefix="/orders", tags=["orders"])
+logger = logging.getLogger(__name__)
+
+CHANNEL_LABELS = {
+    "dine_in": "Para mesa",
+    "takeout": "Para recoger",
+    "delivery": "Delivery",
+}
+
+PAYMENT_METHOD_LABELS = {
+    "cash": "Efectivo",
+    "qr": "QR",
+    "card": "Tarjeta",
+}
 
 ALLOWED_TRANSITIONS: dict[OrderStatus, set[OrderStatus]] = {
     OrderStatus.OPEN: {OrderStatus.PENDING_PAYMENT, OrderStatus.PAID, OrderStatus.CANCELLED},
@@ -51,7 +82,11 @@ def _item_snapshot(item: OrderItem) -> dict[str, Any]:
 async def _load_order(db: AsyncSession, order_id: int, branch_id: int) -> Order:
     stmt = (
         select(Order)
-        .options(selectinload(Order.items), selectinload(Order.edits))
+        .options(
+            selectinload(Order.items),
+            selectinload(Order.edits),
+            selectinload(Order.payments),
+        )
         .execution_options(populate_existing=True)
         .where(Order.id == order_id, Order.branch_id == branch_id)
     )
@@ -81,7 +116,11 @@ async def list_orders(
     """Lista las órdenes de la sucursal activa."""
     stmt = (
         select(Order)
-        .options(selectinload(Order.items), selectinload(Order.edits))
+        .options(
+            selectinload(Order.items),
+            selectinload(Order.edits),
+            selectinload(Order.payments),
+        )
         .where(Order.branch_id == auth.branch_id)
         .order_by(Order.id.desc())
     )
@@ -349,3 +388,153 @@ async def cancel_order(
     order.updated_at = datetime.now(UTC)
     await db.commit()
     return await _load_order(db, order.id, auth.branch_id)
+
+
+@router.post("/{order_id}/pay", response_model=OrderResponse)
+async def pay_order(
+    order_id: int,
+    payload: OrderPayRequest,
+    auth: Annotated[AuthContext, Depends(get_current_auth)],
+    db: Annotated[AsyncSession, Depends(get_tenant_db)],
+    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
+) -> Order:
+    """Cobra una orden con idempotencia, business_date, snapshot inmutable y ticket PDF."""
+    idem_key = (idempotency_key or "").strip() or str(uuid.uuid4())
+
+    existing_payment = (
+        await db.execute(
+            select(Payment).where(
+                Payment.branch_id == auth.branch_id,
+                Payment.idempotency_key == idem_key,
+            )
+        )
+    ).scalar_one_or_none()
+    if existing_payment is not None:
+        return await _load_order(db, existing_payment.order_id, auth.branch_id)
+
+    # Lock de la orden para evitar cobros concurrentes
+    locked_order = (
+        await db.execute(
+            select(Order)
+            .where(Order.id == order_id, Order.branch_id == auth.branch_id)
+            .with_for_update()
+        )
+    ).scalar_one_or_none()
+    if locked_order is None:
+        raise NotFoundError("ORDER_NOT_FOUND", "La orden no existe")
+
+    if locked_order.status not in {OrderStatus.OPEN.value, OrderStatus.PENDING_PAYMENT.value}:
+        raise ConflictError(
+            "ORDER_NOT_PAYABLE",
+            "Solo se pueden cobrar órdenes abiertas o por cobrar",
+        )
+
+    order = await _load_order(db, order_id, auth.branch_id)
+    received = payload.received_amount if payload.received_amount is not None else order.total
+    if received < order.total:
+        raise AppError(
+            code="INSUFFICIENT_PAYMENT",
+            message="El monto recibido es menor al total de la orden",
+            status_code=status.HTTP_400_BAD_REQUEST,
+        )
+
+    now_utc = datetime.now(UTC)
+    b_date = compute_business_date(now_utc, auth.branch.timezone, auth.branch.business_day_cutoff)
+    change = _money(received - order.total)
+    local_dt = now_utc.astimezone(ZoneInfo(auth.branch.timezone))
+
+    active_items = [i for i in order.items if i.status == OrderItemStatus.ACTIVE.value]
+    snapshot: dict[str, Any] = {
+        "order_id": order.id,
+        "branch_id": auth.branch_id,
+        "branch_name": auth.branch.name,
+        "channel": order.channel,
+        "channel_label": CHANNEL_LABELS.get(order.channel, order.channel),
+        "table_label": order.table_label,
+        "business_date": b_date.isoformat(),
+        "paid_at_utc": now_utc.isoformat(),
+        "paid_at_local": local_dt.strftime("%Y-%m-%d %H:%M"),
+        "cashier_name": auth.user.full_name,
+        "payment_method": payload.method.value,
+        "payment_method_label": PAYMENT_METHOD_LABELS.get(
+            payload.method.value,
+            payload.method.value,
+        ),
+        "total": f"{order.total:.2f}",
+        "received_amount": f"{received:.2f}",
+        "change_amount": f"{change:.2f}",
+        "items": [
+            {
+                "product_id": i.product_id,
+                "product_name": i.product_name_snapshot,
+                "unit_price": f"{i.unit_price_snapshot:.2f}",
+                "quantity": i.quantity,
+                "subtotal": f"{i.subtotal:.2f}",
+            }
+            for i in active_items
+        ],
+    }
+
+    obj_key = ticket_object_key(auth.branch_id, order.id)
+    order.status = OrderStatus.PAID.value
+    order.business_date = b_date
+    order.order_snapshot = snapshot
+    order.updated_at = now_utc
+
+    payment = Payment(
+        branch_id=auth.branch_id,
+        order_id=order.id,
+        paid_by=auth.user.id,
+        method=payload.method.value,
+        amount=order.total,
+        received_amount=received,
+        change_amount=change,
+        idempotency_key=idem_key,
+        business_date=b_date,
+        ticket_object_key=obj_key,
+    )
+    db.add(payment)
+    await db.commit()
+
+    # Generación y subida de PDF fuera de la transacción de DB
+    try:
+        pdf_bytes = render_ticket_pdf(snapshot)
+        upload_ticket_pdf(obj_key, pdf_bytes)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "No se pudo guardar el ticket PDF en MinIO: %s",
+            exc,
+            extra={"branch_id": auth.branch_id, "user_id": auth.user.id},
+        )
+
+    return await _load_order(db, order.id, auth.branch_id)
+
+
+@router.get("/{order_id}/ticket.pdf")
+async def get_order_ticket_pdf(
+    order_id: int,
+    auth: Annotated[AuthContext, Depends(get_current_auth)],
+    db: Annotated[AsyncSession, Depends(get_tenant_db)],
+) -> Response:
+    """Devuelve el ticket PDF de 80mm generado desde el snapshot inmutable de la orden."""
+    order = await _load_order(db, order_id, auth.branch_id)
+    if order.status != OrderStatus.PAID.value or order.order_snapshot is None:
+        raise ConflictError(
+            "TICKET_NOT_AVAILABLE",
+            "El ticket PDF solo está disponible para órdenes pagadas",
+        )
+
+    obj_key = ticket_object_key(auth.branch_id, order.id)
+    pdf_bytes = download_ticket_pdf(obj_key)
+    if pdf_bytes is None:
+        pdf_bytes = render_ticket_pdf(order.order_snapshot)
+        try:
+            upload_ticket_pdf(obj_key, pdf_bytes)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("No se pudo cachear ticket PDF en MinIO: %s", exc)
+
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'inline; filename="ticket-{order.id}.pdf"'},
+    )

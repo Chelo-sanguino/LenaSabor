@@ -1,9 +1,9 @@
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from enum import StrEnum
 from typing import Any
 
-from sqlalchemy import DateTime, ForeignKey, Integer, Numeric, String, Text
+from sqlalchemy import Date, DateTime, ForeignKey, Integer, Numeric, String, Text, UniqueConstraint
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -32,6 +32,14 @@ class OrderChannel(StrEnum):
     DINE_IN = "dine_in"
     TAKEOUT = "takeout"
     DELIVERY = "delivery"
+
+
+class PaymentMethod(StrEnum):
+    """Métodos de pago soportados."""
+
+    CASH = "cash"
+    QR = "qr"
+    CARD = "card"
 
 
 class Order(Base):
@@ -70,6 +78,8 @@ class Order(Base):
         nullable=True,
     )
     cancel_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    business_date: Mapped[date | None] = mapped_column(Date, nullable=True, index=True)
+    order_snapshot: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=lambda: datetime.now(UTC),
@@ -89,6 +99,10 @@ class Order(Base):
     edits: Mapped[list["OrderItemEdit"]] = relationship(
         back_populates="order",
         order_by="OrderItemEdit.id",
+    )
+    payments: Mapped[list["Payment"]] = relationship(
+        back_populates="order",
+        order_by="Payment.id",
     )
 
 
@@ -145,3 +159,35 @@ class OrderItemEdit(Base):
     )
 
     order: Mapped[Order] = relationship(back_populates="edits")
+
+
+class Payment(Base):
+    """Pago registrado sobre una orden con llave de idempotencia y business_date."""
+
+    __tablename__ = "payments"
+    __table_args__ = (
+        UniqueConstraint("branch_id", "idempotency_key", name="uq_payment_idempotency"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    branch_id: Mapped[int] = mapped_column(ForeignKey("branches.id"), nullable=False, index=True)
+    order_id: Mapped[int] = mapped_column(ForeignKey("orders.id"), nullable=False, index=True)
+    paid_by: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
+    method: Mapped[str] = mapped_column(String(32), nullable=False)
+    amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    received_amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    change_amount: Mapped[Decimal] = mapped_column(
+        Numeric(12, 2),
+        default=Decimal("0.00"),
+        nullable=False,
+    )
+    idempotency_key: Mapped[str] = mapped_column(String(128), nullable=False)
+    business_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
+    ticket_object_key: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(UTC),
+        nullable=False,
+    )
+
+    order: Mapped[Order] = relationship(back_populates="payments")

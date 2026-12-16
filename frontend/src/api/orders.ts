@@ -1,5 +1,17 @@
 export type OrderChannel = "dine_in" | "takeout" | "delivery";
 export type OrderStatus = "open" | "pending_payment" | "paid" | "cancelled";
+export type PaymentMethod = "cash" | "qr" | "card";
+
+export interface Payment {
+  id: number;
+  order_id: number;
+  method: PaymentMethod;
+  amount: string;
+  received_amount: string;
+  change_amount: string;
+  business_date: string;
+  created_at: string;
+}
 
 export interface OrderItem {
   id: number;
@@ -34,10 +46,12 @@ export interface Order {
   total: string;
   printed_at: string | null;
   cancel_reason: string | null;
+  business_date: string | null;
   created_at: string;
   updated_at: string;
   items: OrderItem[];
   edits: OrderItemEdit[];
+  payments: Payment[];
 }
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? "http://localhost:18000/api/v1";
@@ -172,4 +186,32 @@ export async function cancelFullOrder(
   });
   if (!res.ok) throw new Error(await parseApiError(res, "No se pudo cancelar la comanda"));
   return (await res.json()) as Order;
+}
+
+export async function payOrder(
+  token: string,
+  orderId: number,
+  payload: { method: PaymentMethod; received_amount?: string },
+  idempotencyKey: string,
+): Promise<Order> {
+  const res = await fetch(`${API_BASE_URL}/orders/${orderId}/pay`, {
+    method: "POST",
+    headers: {
+      ...authHeaders(token),
+      "Idempotency-Key": idempotencyKey,
+    },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error(await parseApiError(res, "No se pudo registrar el pago"));
+  return (await res.json()) as Order;
+}
+
+export async function openTicketPdf(token: string, orderId: number): Promise<void> {
+  const res = await fetch(`${API_BASE_URL}/orders/${orderId}/ticket.pdf`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!res.ok) throw new Error(await parseApiError(res, "No se pudo descargar el ticket PDF"));
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  window.open(url, "_blank", "noopener,noreferrer");
 }

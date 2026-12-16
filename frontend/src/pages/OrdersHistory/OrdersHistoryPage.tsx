@@ -4,6 +4,7 @@ import {
   cancelFullOrder,
   fetchOrders,
   markOrderPrinted,
+  openTicketPdf,
   type Order,
   type OrderChannel,
   type OrderStatus,
@@ -151,6 +152,16 @@ export function OrdersHistoryPage({ token, onEditOrderInPOS }: OrdersHistoryPage
                       onClick={() => onEditOrderInPOS(order.id)}
                     >
                       Editar / Aumentar en POS
+                    </button>
+                  )}
+                  {order.status === "paid" && (
+                    <button
+                      type="button"
+                      className="btn-primary btn-sm"
+                      title="Descargar o ver ticket PDF de 80mm"
+                      onClick={() => void openTicketPdf(token, order.id)}
+                    >
+                      Ver Ticket PDF
                     </button>
                   )}
                   <button

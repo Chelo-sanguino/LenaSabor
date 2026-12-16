@@ -1,10 +1,10 @@
-from datetime import datetime
-from decimal import Decimal
+from datetime import date, datetime
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from app.models.orders import OrderChannel, OrderStatus
+from app.models.orders import OrderChannel, OrderStatus, PaymentMethod
 
 
 class OrderCreate(BaseModel):
@@ -67,6 +67,35 @@ class OrderCancelRequest(BaseModel):
         return cleaned
 
 
+class OrderPayRequest(BaseModel):
+    """Payload para cobrar una orden."""
+
+    method: PaymentMethod = PaymentMethod.CASH
+    received_amount: Decimal | None = Field(default=None, ge=Decimal("0.00"))
+
+    @field_validator("received_amount")
+    @classmethod
+    def quantize_received(cls, v: Decimal | None) -> Decimal | None:
+        return v.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP) if v is not None else None
+
+
+class PaymentResponse(BaseModel):
+    """Respuesta de pago registrado."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    order_id: int
+    method: str
+    amount: Decimal
+    received_amount: Decimal
+    change_amount: Decimal
+    idempotency_key: str
+    business_date: date
+    ticket_object_key: str | None
+    created_at: datetime
+
+
 class OrderItemResponse(BaseModel):
     """Respuesta de un ítem de orden."""
 
@@ -114,7 +143,9 @@ class OrderResponse(BaseModel):
     total: Decimal
     printed_at: datetime | None
     cancel_reason: str | None
+    business_date: date | None
     created_at: datetime
     updated_at: datetime
     items: list[OrderItemResponse] = []
     edits: list[OrderItemEditResponse] = []
+    payments: list[PaymentResponse] = []
