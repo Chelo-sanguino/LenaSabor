@@ -4,13 +4,15 @@ import { checkBackendHealth } from "./api/health";
 import { AuthGuard } from "./components/AuthGuard";
 import { useAuth } from "./hooks/useAuth";
 import { CatalogPage } from "./pages/Catalog/CatalogPage";
+import { OrdersHistoryPage } from "./pages/OrdersHistory/OrdersHistoryPage";
 import { POSPage } from "./pages/POS/POSPage";
 
-type ActiveTab = "pos" | "catalog" | "status";
+type ActiveTab = "pos" | "history" | "catalog" | "status";
 
 export default function App() {
   const { user, isAuthenticated, isLoading, login, logout } = useAuth();
   const [activeTab, setActiveTab] = useState<ActiveTab>("pos");
+  const [selectedOrderId, setSelectedOrderId] = useState<number | null>(null);
   const token = localStorage.getItem("lena_sabor_access_token") ?? "";
 
   const healthQuery = useQuery({
@@ -19,6 +21,11 @@ export default function App() {
     retry: 1,
     enabled: isAuthenticated,
   });
+
+  const handleEditOrderInPOS = (orderId: number) => {
+    setSelectedOrderId(orderId);
+    setActiveTab("pos");
+  };
 
   return (
     <AuthGuard
@@ -60,6 +67,14 @@ export default function App() {
           </button>
           <button
             type="button"
+            title="Ver historial de comandas de último a primero"
+            className={activeTab === "history" ? "nav-tab active" : "nav-tab"}
+            onClick={() => setActiveTab("history")}
+          >
+            Historial
+          </button>
+          <button
+            type="button"
             title="Gestionar catálogo de productos"
             className={activeTab === "catalog" ? "nav-tab active" : "nav-tab"}
             onClick={() => setActiveTab("catalog")}
@@ -76,7 +91,16 @@ export default function App() {
           </button>
         </nav>
 
-        {activeTab === "pos" && user && <POSPage token={token} />}
+        {activeTab === "pos" && user && (
+          <POSPage
+            token={token}
+            selectedOrderId={selectedOrderId}
+            onSelectOrderId={setSelectedOrderId}
+          />
+        )}
+        {activeTab === "history" && user && (
+          <OrdersHistoryPage token={token} onEditOrderInPOS={handleEditOrderInPOS} />
+        )}
         {activeTab === "catalog" && user && <CatalogPage token={token} role={user.role} />}
 
         {activeTab === "status" && (

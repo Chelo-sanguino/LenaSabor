@@ -126,16 +126,15 @@ async def test_order_cart_state_machine_and_audit(orders_env: dict[str, object])
         assert Decimal(data["total"]) == Decimal("30.00")
         item_id = data["items"][0]["id"]
 
-        # 3. Editar cantidad en open -> 3 (45.00) y verificar auditoría
+        # 3. Editar cantidad en open -> 3 (45.00), SIN registrar auditoría aún
         patch_res = await client.patch(
             f"/api/v1/orders/{order_id}/items/{item_id}",
             headers=cash_headers,
-            json={"quantity": 3, "reason": "Cliente pidió una más"},
+            json={"quantity": 3},
         )
         assert patch_res.status_code == 200
         assert Decimal(patch_res.json()["total"]) == Decimal("45.00")
-        assert len(patch_res.json()["edits"]) == 1
-        assert patch_res.json()["edits"][0]["action"] == "update"
+        assert len(patch_res.json()["edits"]) == 0
 
         # 4. Cambiar precio en catálogo NO altera el snapshot de la orden existente
         price_change = await client.patch(
@@ -192,6 +191,31 @@ async def test_order_cart_state_machine_and_audit(orders_env: dict[str, object])
         assert Decimal(final_order["total"]) == Decimal("0.00")
         assert len(final_order["items"]) == 1
         assert final_order["items"][0]["status"] == "cancelled"
-        assert len(final_order["edits"]) == 2
-        assert final_order["edits"][1]["action"] == "cancel"
-        assert final_order["edits"][1]["reason"] == "Cliente cambió de opinión"
+        assert len(final_order["edits"]) == 1
+        assert final_order["edits"][0]["action"] == "cancel"
+        assert final_order["edits"][0]["reason"] == "Cliente cambió de opinión"
+
+        # 10. Marcar comanda como impresa
+        print_res = await client.post(
+            f"/api/v1/orders/{order_id}/print",
+            headers=cash_headers,
+        )
+        assert print_res.status_code == 200
+        assert print_res.json()["printed_at"] is not None
+
+        # 11. Cancelar comanda completa exige motivo y guarda cancel_reason
+        cancel_order_empty = await client.post(
+            f"/api/v1/orders/{order_id}/cancel",
+            headers=cash_headers,
+            json={"reason": "  "},
+        )
+        assert cancel_order_empty.status_code == 422
+
+        cancel_order_ok = await client.post(
+            f"/api/v1/orders/{order_id}/cancel",
+            headers=cash_headers,
+            json={"reason": "Cliente se retiró antes de servir"},
+        )
+        assert cancel_order_ok.status_code == 200
+        assert cancel_order_ok.json()["status"] == "cancelled"
+        assert cancel_order_ok.json()["cancel_reason"] == "Cliente se retiró antes de servir"

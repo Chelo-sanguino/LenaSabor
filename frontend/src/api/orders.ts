@@ -38,6 +38,8 @@ export interface Order {
   status: OrderStatus;
   subtotal: string;
   total: string;
+  printed_at: string | null;
+  cancel_reason: string | null;
   created_at: string;
   updated_at: string;
   items: OrderItem[];
@@ -151,5 +153,28 @@ export async function transitionOrderStatus(
     body: JSON.stringify({ status }),
   });
   if (!res.ok) throw new Error(await parseApiError(res, "No se pudo cambiar el estado"));
+  return (await res.json()) as Order;
+}
+
+export async function markOrderPrinted(token: string, orderId: number): Promise<Order> {
+  const res = await fetch(`${API_BASE_URL}/orders/${orderId}/print`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!res.ok) throw new Error(await parseApiError(res, "No se pudo marcar como impresa"));
+  return (await res.json()) as Order;
+}
+
+export async function cancelFullOrder(
+  token: string,
+  orderId: number,
+  reason: string,
+): Promise<Order> {
+  const res = await fetch(`${API_BASE_URL}/orders/${orderId}/cancel`, {
+    method: "POST",
+    headers: authHeaders(token),
+    body: JSON.stringify({ reason }),
+  });
+  if (!res.ok) throw new Error(await parseApiError(res, "No se pudo cancelar la comanda"));
   return (await res.json()) as Order;
 }

@@ -16,6 +16,8 @@ import {
 
 interface POSPageProps {
   token: string;
+  selectedOrderId: number | null;
+  onSelectOrderId: (orderId: number | null) => void;
 }
 
 const currencyFormatter = new Intl.NumberFormat("es-BO", {
@@ -38,11 +40,10 @@ const CHANNEL_LABELS: Record<OrderChannel, string> = {
   delivery: "Delivery",
 };
 
-export function POSPage({ token }: POSPageProps) {
+export function POSPage({ token, selectedOrderId, onSelectOrderId }: POSPageProps) {
   const queryClient = useQueryClient();
   const [search, setSearch] = useState("");
   const [onlyBeverages, setOnlyBeverages] = useState(false);
-  const [selectedOrderId, setSelectedOrderId] = useState<number | null>(null);
   const [newChannel, setNewChannel] = useState<OrderChannel>("dine_in");
   const [newTableLabel, setNewTableLabel] = useState("");
   const [posError, setPosError] = useState<string | null>(null);
@@ -63,7 +64,7 @@ export function POSPage({ token }: POSPageProps) {
 
   const syncOrder = (updated: Order) => {
     setPosError(null);
-    setSelectedOrderId(updated.id);
+    onSelectOrderId(updated.id);
     queryClient.invalidateQueries({ queryKey: ["orders"] });
   };
 
@@ -210,7 +211,7 @@ export function POSPage({ token }: POSPageProps) {
               <span>Comanda activa</span>
               <select
                 value={activeOrder?.id ?? ""}
-                onChange={(e) => setSelectedOrderId(Number(e.target.value))}
+                onChange={(e) => onSelectOrderId(Number(e.target.value))}
               >
                 {orders.map((order) => (
                   <option key={order.id} value={order.id}>

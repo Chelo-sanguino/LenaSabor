@@ -12,6 +12,7 @@ from app.core.exceptions import ConflictError, NotFoundError
 from app.models.catalog import Product, ProductModifier
 from app.models.orders import Order, OrderItem, OrderItemEdit, OrderItemStatus, OrderStatus
 from app.schemas.orders import (
+    OrderCancelRequest,
     OrderCreate,
     OrderItemCancel,
     OrderItemCreate,
@@ -213,7 +214,6 @@ async def update_order_item(
     if item is None or item.status != OrderItemStatus.ACTIVE.value:
         raise NotFoundError("ORDER_ITEM_NOT_FOUND", "El ítem no existe o está cancelado")
 
-    before = _item_snapshot(item)
     if payload.quantity is not None:
         item.quantity = payload.quantity
         item.subtotal = _money(item.unit_price_snapshot * item.quantity)
@@ -221,20 +221,6 @@ async def update_order_item(
         item.notes = payload.notes
 
     _recalculate_order_totals(order)
-    after = _item_snapshot(item)
-
-    db.add(
-        OrderItemEdit(
-            branch_id=auth.branch_id,
-            order_id=order.id,
-            order_item_id=item.id,
-            edited_by=auth.user.id,
-            action="update",
-            reason=(payload.reason or "Edición en carrito abierto").strip(),
-            before_snapshot=before,
-            after_snapshot=after,
-        )
-    )
     await db.commit()
     return await _load_order(db, order.id, auth.branch_id)
 
@@ -246,7 +232,7 @@ async def delete_order_item(
     auth: Annotated[AuthContext, Depends(get_current_auth)],
     db: Annotated[AsyncSession, Depends(get_tenant_db)],
 ) -> Order:
-    """Soft-delete de un ítem solo si la orden está open; si ya fue a cocina exige motivo."""
+    """Soft-delete en carrito abierto sin auditoría; tras cocina exige motivo."""
     order = await _load_order(db, order_id, auth.branch_id)
     if order.status != OrderStatus.OPEN.value:
         raise ConflictError(
@@ -258,23 +244,8 @@ async def delete_order_item(
     if item is None or item.status != OrderItemStatus.ACTIVE.value:
         raise NotFoundError("ORDER_ITEM_NOT_FOUND", "El ítem no existe o ya fue cancelado")
 
-    before = _item_snapshot(item)
     item.status = OrderItemStatus.CANCELLED.value
     _recalculate_order_totals(order)
-    after = _item_snapshot(item)
-
-    db.add(
-        OrderItemEdit(
-            branch_id=auth.branch_id,
-            order_id=order.id,
-            order_item_id=item.id,
-            edited_by=auth.user.id,
-            action="remove_open",
-            reason="Eliminado del carrito antes de enviar a cocina",
-            before_snapshot=before,
-            after_snapshot=after,
-        )
-    )
     await db.commit()
     return await _load_order(db, order.id, auth.branch_id)
 
@@ -339,6 +310,42 @@ async def update_order_status(
         )
 
     order.status = target.value
+    order.updated_at = datetime.now(UTC)
+    await db.commit()
+    return await _load_order(db, order.id, auth.branch_id)
+
+
+@router.post("/{order_id}/print", response_model=OrderResponse)
+async def mark_order_printed(
+    order_id: int,
+    auth: Annotated[AuthContext, Depends(get_current_auth)],
+    db: Annotated[AsyncSession, Depends(get_tenant_db)],
+) -> Order:
+    """Marca la comanda como impresa registrando la fecha y hora."""
+    order = await _load_order(db, order_id, auth.branch_id)
+    order.printed_at = datetime.now(UTC)
+    order.updated_at = datetime.now(UTC)
+    await db.commit()
+    return await _load_order(db, order.id, auth.branch_id)
+
+
+@router.post("/{order_id}/cancel", response_model=OrderResponse)
+async def cancel_order(
+    order_id: int,
+    payload: OrderCancelRequest,
+    auth: Annotated[AuthContext, Depends(get_current_auth)],
+    db: Annotated[AsyncSession, Depends(get_tenant_db)],
+) -> Order:
+    """Cancela una comanda completa con motivo obligatorio para reportes."""
+    order = await _load_order(db, order_id, auth.branch_id)
+    if order.status in {OrderStatus.PAID.value, OrderStatus.CANCELLED.value}:
+        raise ConflictError(
+            "ORDER_CLOSED",
+            "No se puede cancelar una orden ya pagada o cancelada",
+        )
+
+    order.status = OrderStatus.CANCELLED.value
+    order.cancel_reason = payload.reason
     order.updated_at = datetime.now(UTC)
     await db.commit()
     return await _load_order(db, order.id, auth.branch_id)

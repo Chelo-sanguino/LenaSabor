@@ -52,6 +52,20 @@ class OrderItemCancel(BaseModel):
         return cleaned
 
 
+class OrderCancelRequest(BaseModel):
+    """Payload para cancelar una comanda completa con motivo obligatorio."""
+
+    reason: str = Field(min_length=1)
+
+    @field_validator("reason")
+    @classmethod
+    def validate_non_empty_reason(cls, v: str) -> str:
+        cleaned = v.strip()
+        if not cleaned:
+            raise ValueError("El motivo de cancelación es obligatorio")
+        return cleaned
+
+
 class OrderItemResponse(BaseModel):
     """Respuesta de un ítem de orden."""
 
@@ -97,6 +111,8 @@ class OrderResponse(BaseModel):
     status: str
     subtotal: Decimal
     total: Decimal
+    printed_at: datetime | None
+    cancel_reason: str | None
     created_at: datetime
     updated_at: datetime
     items: list[OrderItemResponse] = []
