@@ -4,12 +4,13 @@ import { checkBackendHealth } from "./api/health";
 import { AuthGuard } from "./components/AuthGuard";
 import { useAuth } from "./hooks/useAuth";
 import { CatalogPage } from "./pages/Catalog/CatalogPage";
+import { POSPage } from "./pages/POS/POSPage";
 
-type ActiveTab = "catalog" | "status";
+type ActiveTab = "pos" | "catalog" | "status";
 
 export default function App() {
   const { user, isAuthenticated, isLoading, login, logout } = useAuth();
-  const [activeTab, setActiveTab] = useState<ActiveTab>("catalog");
+  const [activeTab, setActiveTab] = useState<ActiveTab>("pos");
   const token = localStorage.getItem("lena_sabor_access_token") ?? "";
 
   const healthQuery = useQuery({
@@ -37,7 +38,12 @@ export default function App() {
           </div>
           <div className="topbar-actions">
             <span className="user-name">{user?.full_name}</span>
-            <button type="button" className="btn-secondary" onClick={logout}>
+            <button
+              type="button"
+              className="btn-secondary"
+              title="Cerrar sesión actual"
+              onClick={logout}
+            >
               Cerrar sesión
             </button>
           </div>
@@ -46,6 +52,15 @@ export default function App() {
         <nav className="nav-tabs">
           <button
             type="button"
+            title="Ir al punto de venta con carrito"
+            className={activeTab === "pos" ? "nav-tab active" : "nav-tab"}
+            onClick={() => setActiveTab("pos")}
+          >
+            POS / Carrito
+          </button>
+          <button
+            type="button"
+            title="Gestionar catálogo de productos"
             className={activeTab === "catalog" ? "nav-tab active" : "nav-tab"}
             onClick={() => setActiveTab("catalog")}
           >
@@ -53,6 +68,7 @@ export default function App() {
           </button>
           <button
             type="button"
+            title="Ver estado de salud del backend"
             className={activeTab === "status" ? "nav-tab active" : "nav-tab"}
             onClick={() => setActiveTab("status")}
           >
@@ -60,6 +76,7 @@ export default function App() {
           </button>
         </nav>
 
+        {activeTab === "pos" && user && <POSPage token={token} />}
         {activeTab === "catalog" && user && <CatalogPage token={token} role={user.role} />}
 
         {activeTab === "status" && (
